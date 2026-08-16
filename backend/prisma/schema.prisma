@@ -1,0 +1,234 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+
+
+enum UserRole {
+  RENTER
+  OWNER
+  MANAGER
+}
+
+model Listing {
+  id            String    @id @default(uuid())
+  title         String
+  description   String
+  price         Float
+  locationId    String // Could be a foreign key to a Location table or just a string
+  type             ListingType
+  displayCategory  String // Stores the original frontend category ID like 'electronics', 'fashion', 'houses'
+  ownerId       String
+  owner         User      @relation(fields: [ownerId], references: [id])
+  bookings      Booking[]
+  reviews       Review[]
+  averageRating Float     @default(0.0)
+  reviewCount   Int       @default(0)
+  buildingId    String? // Accept any string, not just UUID, no relation
+  roomId        String? // Accept any string, not just UUID, no relation
+  messages      Message[]
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  imageUrl      String?    // To store the URL of the listing image (primary/cover)
+  images        String[]   @default([]) // To store URLs of all listing images
+  features      String[]   @default([]) // To store listing features
+  status        ListingStatus @default(ACTIVE) // To manage listing visibility
+  cleaningFee   Float?    @default(0.0) // Optional cleaning fee for the listing
+  serviceFee    Float?    @default(0.0) // Optional service fee for the listing (passed to owner)
+  blockedDates  BlockedDate[]
+  payments      Payment[]
+  // Add specific fields for different listing types if needed, or use a JSON field for custom attributes
+  // Example: attributes Json?
+}
+
+enum ListingType {
+  PRODUCT
+  SPACE
+  BUILDING // Represents the whole building as a rentable entity
+  ROOM     // Represents a specific room within a building
+}
+
+enum ListingStatus {
+  ACTIVE
+  INACTIVE
+  PENDING_APPROVAL // Optional: if you add an approval process
+  REJECTED         // Optional: if you add an approval process
+}
+
+model Building {
+  id          String    @id // Remove @default(uuid()), allow any string
+  name        String
+  address     String
+  rooms       Room[]
+  managerId   String?   // Optional: if a building has a specific manager
+  // manager     User?     @relation(fields: [managerId], references: [id], name: "BuildingManager")
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+}
+
+model Room {
+  id          String    @id 
+  name        String    // e.g., "Room 101", "Conference Hall A"
+  capacity    Int?
+  buildingId  String
+  building    Building  @relation(fields: [buildingId], references: [id])
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+}
+
+model Booking {
+  id          String      @id @default(uuid())
+  listingId   String
+  listing     Listing     @relation(fields: [listingId], references: [id])
+  userId      String      // Renter
+  user        User        @relation("BookingRenter", fields: [userId], references: [id])
+  ownerId     String      // Owner of the listing
+  owner       User        @relation("BookingOwner", fields: [ownerId], references: [id])
+  startDate   DateTime
+  endDate     DateTime
+  totalPrice  Float
+  status      BookingStatus @default(PENDING)
+  messages    Message[]
+  review      Review?     // A booking can have one review
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+  payments    Payment[]
+}
+
+enum BookingStatus {
+  PENDING // Initial status, awaiting owner approval
+  CONFIRMED // Owner approved
+  REJECTED // Owner rejected
+  CANCELLED // Cancelled by renter or owner (can be refined later)
+  COMPLETED // Booking fulfilled
+}
+
+model Review {
+  id          String    @id @default(uuid())
+  rating      Int       // e.g., 1-5
+  comment     String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  listingId   String
+  listing     Listing   @relation(fields: [listingId], references: [id], onDelete: Cascade)
+
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  bookingId   String    @unique // Each booking can only have one review
+  booking     Booking   @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+}
+
+model Message {
+  id          String    @id @default(uuid())
+  senderId    String
+  sender      User      @relation("MessageSender", fields: [senderId], references: [id])
+  receiverId  String
+  receiver    User      @relation("MessageReceiver", fields: [receiverId], references: [id])
+  content     String
+  bookingId   String?   // Optional: if the message is related to a specific booking
+  booking     Booking?  @relation(fields: [bookingId], references: [id])
+  listingId   String?   // Optional: if the message is related to a specific listing
+  listing     Listing?  @relation(fields: [listingId], references: [id])
+  createdAt   DateTime  @default(now())
+  isRead      Boolean   @default(false)
+}
+
+model BlockedDate {
+  id        String   @id @default(uuid())
+  listingId String
+  listing   Listing  @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  date      DateTime // The specific date that is blocked
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([listingId, date]) // A date can only be blocked once per listing
+}
+
+// Payment table is intentionally left out as per requirements
+
+model Notification {
+  id              String    @id @default(uuid())
+  userId          String    // The user who will receive the notification
+  user            User      @relation(fields: [userId], references: [id])
+  type            NotificationType
+  message         String
+  relatedEntityId String?   // e.g., bookingId, listingId, reviewId, messageId
+  senderId        String?   // Optional: if the notification is from another user
+  sender          User?     @relation("NotificationSender", fields: [senderId], references: [id])
+  readAt          DateTime? // When the notification was read
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+}
+
+enum NotificationType {
+  NEW_BOOKING
+  BOOKING_STATUS_CHANGED
+  BOOKING_CANCELLED // For owner, when a user cancels
+  BOOKING_COMPLETED // For owner, when a booking is marked as complete
+  NEW_REVIEW
+  NEW_MESSAGE
+  LISTING_APPROVED
+  LISTING_REJECTED
+  ACCOUNT_VERIFIED
+  PASSWORD_RESET
+  GENERAL_ANNOUNCEMENT
+}
+
+model User {
+  id                 String    @id @default(uuid())
+  email              String    @unique
+  password           String
+  name               String?
+  role               UserRole  @default(RENTER)
+  listings           Listing[] // Listings owned by this user
+  bookingsAsRenter   Booking[] @relation("BookingRenter") // Bookings made by this user
+  bookingsAsOwner    Booking[] @relation("BookingOwner") // Bookings for listings owned by this user
+  reviews            Review[]
+  messagesSent       Message[] @relation("MessageSender")
+  messagesReceived   Message[] @relation("MessageReceiver")
+  notifications      Notification[] // Notifications received by this user
+  sentNotifications  Notification[] @relation("NotificationSender") // Notifications sent by this user
+  paymentsAsOwner    Payment[] @relation("PaymentOwner")
+  paymentsAsRenter   Payment[] @relation("PaymentRenter")
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+  avatarUrl          String?   // URL to the user's avatar image
+}
+
+model Payment {
+  id             String   @id @default(uuid())
+  bookingId      String   // The booking this payment is for
+  booking        Booking  @relation(fields: [bookingId], references: [id])
+  listingId      String   // The listing this payment is for
+  listing        Listing  @relation(fields: [listingId], references: [id])
+  ownerId        String   // The owner who will receive the earning
+  owner          User     @relation("PaymentOwner", fields: [ownerId], references: [id])
+  renterId       String   // The renter who made the payment
+  renter         User     @relation("PaymentRenter", fields: [renterId], references: [id])
+  amount         Float    // Total amount paid by renter
+  platformFee    Float    // 5% platform fee
+  ownerEarning   Float    // 95% for owner
+  status         PaymentStatus @default(PENDING)
+  chapaTxRef     String?  // Chapa transaction reference
+  chapaStatus    String?  // Chapa status (e.g., "success", "failed")
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCESS
+  FAILED
+  CANCELLED
+}
